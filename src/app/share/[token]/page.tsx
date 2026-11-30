@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { createClient } from '@/backend/db/supabase/client';
 import AuthButton from '@/frontend/components/AuthButton';
+import CollabChat, { ChatMessage, generateTripRoomCode } from '@/frontend/components/collab/CollabChat';
 
 interface DayItinerary {
   day: number;
@@ -58,17 +59,6 @@ interface VoteCount {
   userVote: 'up' | 'down' | null;
 }
 
-interface ChatMessage {
-  id: string;
-  sender: string;
-  text: string;
-  timestamp: string;
-  isSuggestion?: boolean;
-  dayAssociation?: number;
-  voteCount?: number;
-  userVoted?: 'up' | 'down' | null;
-}
-
 export default function SharedItineraryPage({ params }: { params: { token: string } }) {
   const token = params.token;
   const supabase = createClient();
@@ -85,27 +75,47 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
 
   // Chat state
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [chatInput, setChatInput] = useState('');
-  const [isSuggestion, setIsSuggestion] = useState(false);
-  const [suggestionDay, setSuggestionDay] = useState(1);
-  const [chatGuestName, setChatGuestName] = useState('');
-  const [chatNameSet, setChatNameSet] = useState(false);
+  const [chatGuestName, setChatGuestName] = useState<string>('Guest');
+  const [collabLinkCopied, setCollabLinkCopied] = useState(false);
   const [activePlanners, setActivePlanners] = useState(1);
+  const [currentUserId, setCurrentUserId] = useState<string>('');
 
   // Map state
   const [mapLoaded, setMapLoaded] = useState(false);
   const [mapInstance, setMapInstance] = useState<any>(null);
   const [mapMarkers, setMapMarkers] = useState<any[]>([]);
 
-  // Ref to subscribed chat channel for reuse in sendChatMessage
+  // Ref to subscribed chat channel and persistent local broadcast channel
   const chatChannelRef = React.useRef<any>(null);
+  const localChannelRef = React.useRef<BroadcastChannel | null>(null);
 
   // Room code from ?room= query param (set when main page shares a collab link)
   const [roomCode, setRoomCode] = useState<string>('');
 
-  // Initialize Voter Session ID and read ?room= param
+  // Active room code computed (isolated per trip & destination)
+  const activeRoomCode = roomCode || (itinerary?.destination ? generateTripRoomCode(itinerary.destination, itineraryId || token) : (itineraryId ? generateTripRoomCode('Expedition', itineraryId) : 'TRIP-EXPEDITION'));
+
+  // Initialize Voter Session ID, User ID, and read ?room= param
   useEffect(() => {
     if (typeof window === 'undefined') return;
+
+    // Distinct per-tab User ID using sessionStorage
+    let tabUid = sessionStorage.getItem('tripevo_user_id');
+    if (!tabUid) {
+      tabUid = `user_guest_${Math.random().toString(36).substring(2, 9)}_${Date.now()}`;
+      sessionStorage.setItem('tripevo_user_id', tabUid);
+    }
+    setCurrentUserId(tabUid);
+
+    // Distinct per-tab Guest Name
+    let savedName = sessionStorage.getItem('tripevo_collab_guest_name');
+    if (!savedName) {
+      const guestNum = Math.floor(100 + Math.random() * 900);
+      savedName = `Traveler ${guestNum}`;
+      sessionStorage.setItem('tripevo_collab_guest_name', savedName);
+    }
+    setChatGuestName(savedName);
+
     let localSessionId = localStorage.getItem('tripevo_voter_session_id');
     if (!localSessionId) {
       localSessionId = `voter_${Math.random().toString(36).substring(2, 15)}_${Date.now()}`;
@@ -118,6 +128,11 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
     const room = urlParams.get('room');
     if (room) setRoomCode(room.toUpperCase());
   }, []);
+
+  const currentUserIdRef = React.useRef(currentUserId);
+  currentUserIdRef.current = currentUserId;
+  const chatGuestNameRef = React.useRef(chatGuestName);
+  chatGuestNameRef.current = chatGuestName;
 
   // Fetch Itinerary and Votes
   useEffect(() => {
@@ -134,7 +149,69 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
           .single();
 
         if (itinError || !itinData) {
-          console.error('Failed to load itinerary:', itinError);
+          console.warn('Itinerary token not found in database, providing collaborative mock itinerary for session:', token);
+          const fallbackItin = {
+            id: `itin-${token}`,
+            destination: 'Tokyo, Japan',
+            preferences: { travelers: 'Group Expedition' }
+          };
+          const fallbackData: ItineraryData = {
+            days: [
+              {
+                day: 1,
+                title: 'Neon Arrival & Shibuya Crossing',
+                desc: 'Touchdown in Tokyo, dive into the electrifying energy of Shibuya, and celebrate our first night together.',
+                activities: ['Shibuya Crossing Sky Deck', 'Hachiko Statue & Center Gai', 'Omoide Yokocho Izakaya Dinner'],
+                weather_emoji: '☀️',
+                day_budget_est: '₹14,500'
+              },
+              {
+                day: 2,
+                title: 'Historic Asakusa & Akihabara Electric Town',
+                desc: 'Experience old world heritage at Senso-ji temple followed by cutting edge tech, anime, and arcade culture.',
+                activities: ['Senso-ji Temple & Nakamise Dori', 'Tokyo Skytree Panoramic View', 'Akihabara Retro Arcade Exploration'],
+                weather_emoji: '⛅',
+                day_budget_est: '₹18,200'
+              },
+              {
+                day: 3,
+                title: 'Mount Fuji Day Trip & Onsen',
+                desc: 'Scenic drive to Lake Kawaguchi with breathtaking views of Mt Fuji and traditional hot spring relaxation.',
+                activities: ['Lake Kawaguchiko Ropeway', 'Chureito Pagoda Fuji Vista', 'Traditional Onsen Bathing Experience'],
+                weather_emoji: '🏔️',
+                day_budget_est: '₹22,000'
+              }
+            ],
+            map_locations: [
+              { name: 'Shibuya Crossing Sky Deck', top: 40, left: 35, lat: 35.6595, lng: 139.7004 },
+              { name: 'Senso-ji Temple & Nakamise Dori', top: 25, left: 65, lat: 35.7148, lng: 139.7967 },
+              { name: 'Chureito Pagoda Fuji Vista', top: 60, left: 20, lat: 35.5015, lng: 138.8016 }
+            ],
+            total_budget: '₹54,700',
+            budget_usage_pct: 68,
+            budget_categories: [
+              { name: 'Accommodation', amount: '24,000' },
+              { name: 'Dining & Izakayas', amount: '16,500' },
+              { name: 'Activities & Transport', amount: '14,200' }
+            ]
+          };
+          setItinerary(fallbackItin);
+          setItineraryId(fallbackItin.id);
+          setItineraryData(fallbackData);
+          setChatMessages(prev => {
+            if (prev.length > 0) return prev;
+            return [{
+              id: `msg-welcome-${Date.now()}`,
+              sender: 'TripEvo Bot',
+              avatarClass: 'bg-gradient-to-tr from-[#E87C5A] to-[#D4A853]',
+              text: `Welcome to the ${fallbackItin.destination} expedition crew! Use the day tabs to pitch spots, vote with your travelers, and click "+ Add to Itinerary" to sync them directly onto the live map.`,
+              timestamp: 'Just now',
+              upvotes: 0,
+              downvotes: 0,
+              voters: {},
+              userVoted: null
+            }];
+          });
           setLoading(false);
           return;
         }
@@ -142,6 +219,20 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
         setItinerary(itinData);
         setItineraryId(itinData.id);
         setItineraryData(itinData.itinerary_data as ItineraryData);
+        setChatMessages(prev => {
+          if (prev.length > 0) return prev;
+          return [{
+            id: `msg-welcome-${Date.now()}`,
+            sender: 'TripEvo Bot',
+            avatarClass: 'bg-gradient-to-tr from-[#E87C5A] to-[#D4A853]',
+            text: `Welcome to the ${itinData.destination || 'Expedition'} crew! Use the day tabs to pitch spots and vote in real time.`,
+            timestamp: 'Just now',
+            upvotes: 0,
+            downvotes: 0,
+            voters: {},
+            userVoted: null
+          }];
+        });
         
         // Retrieve weather from preferences or weather_data column
         const prefs = itinData.preferences as any;
@@ -234,28 +325,88 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
     };
   }, [itineraryId, voterSessionId, itineraryData]);
 
-  // Setup Realtime Chat Channel
+  // Broadcast event across both Supabase and local multi-tab BroadcastChannel
+  const broadcastEvent = (event: string, payload: any) => {
+    // 1. Live Supabase Realtime channel
+    if (chatChannelRef.current) {
+      try {
+        chatChannelRef.current.send({
+          type: 'broadcast',
+          event,
+          payload
+        });
+      } catch (err) {
+        console.warn('Supabase broadcast failed:', err);
+      }
+    }
+
+    // 2. Persistent Browser BroadcastChannel
+    try {
+      if (localChannelRef.current) {
+        localChannelRef.current.postMessage({ event, payload });
+      } else {
+        const tempChannel = new BroadcastChannel(`tripevo-collab-${activeRoomCode.toLowerCase()}`);
+        tempChannel.postMessage({ event, payload });
+        setTimeout(() => tempChannel.close(), 1000);
+      }
+    } catch (err) {
+      console.warn('Local tab broadcast failed:', err);
+    }
+  };
+
+  // Setup Realtime Chat Channel & BroadcastChannel
   useEffect(() => {
     if (!itineraryId && !roomCode) return;
 
-    // If a room code is provided (from the share link), use the main page's collab channel
-    // so messages sync between the main page and share page in real time
-    const chatChannelName = roomCode
-      ? `tripevo-collab-${roomCode.toLowerCase()}`
-      : `tripevo-chat-${itineraryId}`;
+    const chatChannelName = `tripevo-collab-${activeRoomCode.toLowerCase()}`;
+    let localChannel: any = null;
 
+    // 1. Connect Supabase Realtime Channel
     const chatChannel = supabase
-      .channel(chatChannelName, { config: { broadcast: { self: true }, presence: { key: voterSessionId || 'guest' } } })
+      .channel(chatChannelName, {
+        config: { broadcast: { self: false }, presence: { key: chatGuestName || 'Guest' } }
+      })
       .on('broadcast', { event: 'chat_message' }, ({ payload }: any) => {
         setChatMessages(prev => {
           if (prev.some(m => m.id === payload.id)) return prev;
           return [...prev, payload];
         });
       })
-      .on('broadcast', { event: 'chat_msg' }, ({ payload }: any) => {
-        setChatMessages(prev => {
-          if (prev.some(m => m.id === payload.id)) return prev;
-          return [...prev, payload];
+      .on('broadcast', { event: 'vote_cast' }, ({ payload }: any) => {
+        setChatMessages(prev =>
+          prev.map(m => {
+            if (m.id !== payload.id) return m;
+            const voters = payload.voters || {};
+            const voterKey = currentUserIdRef.current || currentUserId || chatGuestNameRef.current || 'guest';
+            const upCount = typeof payload.upvotes === 'number' ? payload.upvotes : Object.values(voters).filter(v => v === 'up').length;
+            const downCount = typeof payload.downvotes === 'number' ? payload.downvotes : Object.values(voters).filter(v => v === 'down').length;
+            return {
+              ...m,
+              voters,
+              upvotes: upCount,
+              downvotes: downCount,
+              userVoted: voters[voterKey] || null
+            };
+          })
+        );
+      })
+      .on('broadcast', { event: 'chat_message_updated' }, ({ payload }: any) => {
+        setChatMessages(prev =>
+          prev.map(m => m.id === payload.id ? { ...m, ...payload } : m)
+        );
+      })
+      .on('broadcast', { event: 'activity_added' }, ({ payload }: any) => {
+        const targetDay = payload.day || 1;
+        setItineraryData(prev => {
+          if (!prev) return prev;
+          const updatedDays = prev.days.map((d, i) => {
+            if (i === targetDay - 1) {
+              if (d.activities.includes(payload.title)) return d;
+              return { ...d, activities: [...d.activities, payload.title] };
+            }
+            return d;
+          });
+          return { ...prev, days: updatedDays };
         });
       })
       .on('presence', { event: 'sync' }, () => {
@@ -264,42 +415,195 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
       })
       .subscribe((status: string) => {
         if (status === 'SUBSCRIBED') {
-          // Store in ref so sendChatMessage can reuse it
           chatChannelRef.current = chatChannel;
-          if (voterSessionId) {
-            chatChannel.track({ joined_at: new Date().toISOString() });
-          }
+          chatChannel.track({
+            joined_at: new Date().toISOString(),
+            user: chatGuestNameRef.current || 'Guest'
+          });
         }
       });
+
+    // 2. Setup Persistent Local BroadcastChannel
+    try {
+      localChannel = new BroadcastChannel(chatChannelName);
+      localChannelRef.current = localChannel;
+
+      localChannel.onmessage = (e: MessageEvent) => {
+        const { event, payload } = e.data || {};
+        if (event === 'chat_message') {
+          setChatMessages(prev => {
+            if (prev.some(m => m.id === payload.id)) return prev;
+            return [...prev, payload];
+          });
+        } else if (event === 'vote_cast') {
+          setChatMessages(prev =>
+            prev.map(m => {
+              if (m.id !== payload.id) return m;
+              const voters = payload.voters || {};
+              const voterKey = currentUserIdRef.current || currentUserId || chatGuestNameRef.current || 'guest';
+              const upCount = typeof payload.upvotes === 'number' ? payload.upvotes : Object.values(voters).filter(v => v === 'up').length;
+              const downCount = typeof payload.downvotes === 'number' ? payload.downvotes : Object.values(voters).filter(v => v === 'down').length;
+              return {
+                ...m,
+                voters,
+                upvotes: upCount,
+                downvotes: downCount,
+                userVoted: voters[voterKey] || null
+              };
+            })
+          );
+        } else if (event === 'chat_message_updated') {
+          setChatMessages(prev =>
+            prev.map(m => m.id === payload.id ? { ...m, ...payload } : m)
+          );
+        } else if (event === 'activity_added') {
+          const targetDay = payload.day || 1;
+          setItineraryData(prev => {
+            if (!prev) return prev;
+            const updatedDays = prev.days.map((d, i) => {
+              if (i === targetDay - 1) {
+                if (d.activities.includes(payload.title)) return d;
+                return { ...d, activities: [...d.activities, payload.title] };
+              }
+              return d;
+            });
+            return { ...prev, days: updatedDays };
+          });
+        }
+      };
+    } catch (err) {
+      console.warn('Share page BroadcastChannel init error:', err);
+    }
 
     return () => {
       supabase.removeChannel(chatChannel);
       chatChannelRef.current = null;
+      if (localChannel) {
+        localChannel.close();
+        localChannelRef.current = null;
+      }
     };
-  }, [itineraryId, voterSessionId, roomCode]);
+  }, [itineraryId, roomCode, activeRoomCode]);
 
-  const sendChatMessage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-    const name = chatGuestName || `Guest-${voterSessionId.substring(6, 10)}`;
-    const msg: ChatMessage = {
-      id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+  // Collab Chat Handlers
+  const handleSendCollabMessage = (text: string, isProposal: boolean, day: number, channelId: string = 'general') => {
+    if (!text.trim()) return;
+
+    const name = chatGuestName || 'Traveler';
+    const messageId = `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const newMsg: ChatMessage = {
+      id: messageId,
+      senderId: currentUserId || 'guest',
       sender: name,
-      text: chatInput,
+      avatarClass: 'bg-gradient-to-tr from-[#007AFF] to-[#5856D6]',
+      text: text.trim(),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      isSuggestion,
-      dayAssociation: isSuggestion ? suggestionDay : undefined,
-      voteCount: 0,
-      userVoted: null
+      channelId: channelId,
+      upvotes: 0,
+      downvotes: 0,
+      voters: {},
+      userVoted: null,
+      isSuggestion: isProposal,
+      dayAssociation: isProposal ? day : (channelId !== 'all' ? day : undefined)
     };
 
-    // Use the stored subscribed channel ref — do NOT create a new channel here
-    if (chatChannelRef.current) {
-      const eventName = roomCode ? 'chat_message' : 'chat_msg';
-      chatChannelRef.current.send({ type: 'broadcast', event: eventName, payload: msg });
+    setChatMessages(prev => {
+      if (prev.some(m => m.id === newMsg.id)) return prev;
+      return [...prev, newMsg];
+    });
+
+    broadcastEvent('chat_message', newMsg);
+  };
+
+  const handleVoteCollabMessage = (messageId: string, dir: 'up' | 'down') => {
+    const voterKey = currentUserIdRef.current || currentUserId || chatGuestNameRef.current || 'guest';
+    let broadcastPayload: any = null;
+
+    setChatMessages(prev =>
+      prev.map(msg => {
+        if (msg.id !== messageId) return msg;
+
+        const currentVoters: Record<string, 'up' | 'down'> = { ...(msg.voters || {}) };
+        const currentVote = currentVoters[voterKey];
+
+        if (currentVote === dir) {
+          delete currentVoters[voterKey];
+        } else {
+          currentVoters[voterKey] = dir;
+        }
+
+        const upCount = Object.values(currentVoters).filter(v => v === 'up').length;
+        const downCount = Object.values(currentVoters).filter(v => v === 'down').length;
+
+        const updatedMsg: ChatMessage = {
+          ...msg,
+          voters: currentVoters,
+          upvotes: upCount,
+          downvotes: downCount,
+          userVoted: currentVoters[voterKey] || null
+        };
+
+        broadcastPayload = {
+          id: messageId,
+          voters: currentVoters,
+          upvotes: upCount,
+          downvotes: downCount
+        };
+
+        return updatedMsg;
+      })
+    );
+
+    if (broadcastPayload) {
+      broadcastEvent('vote_cast', broadcastPayload);
     }
-    setChatInput('');
-    setIsSuggestion(false);
+  };
+
+  const handleAddCollabActivityToItinerary = (messageId: string, activityName: string, dayNum: number) => {
+    if (!itineraryData) return;
+    const targetIdx = Math.max(0, Math.min(itineraryData.days.length - 1, dayNum - 1));
+
+    const updatedDays = itineraryData.days.map((d, i) => {
+      if (i === targetIdx) {
+        if (d.activities.includes(activityName)) return d;
+        return { ...d, activities: [...d.activities, activityName] };
+      }
+      return d;
+    });
+
+    setItineraryData({
+      ...itineraryData,
+      days: updatedDays
+    });
+
+    setChatMessages(prev =>
+      prev.map(m => m.id === messageId ? { ...m, addedToItinerary: true } : m)
+    );
+
+    broadcastEvent('chat_message_updated', { id: messageId, addedToItinerary: true });
+    broadcastEvent('activity_added', {
+      id: `collab-${messageId}`,
+      day: dayNum,
+      title: activityName,
+      proposedBy: chatGuestName || 'Guest',
+      votes: 1
+    });
+  };
+
+  const handleCopyCollabLink = () => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('room', activeRoomCode);
+    navigator.clipboard.writeText(url.toString());
+    setCollabLinkCopied(true);
+    setTimeout(() => setCollabLinkCopied(false), 2500);
+  };
+
+  const handleChangeUserName = (newName: string) => {
+    setChatGuestName(newName);
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('tripevo_collab_guest_name', newName);
+    }
   };
 
   // Handle Casting a Vote
@@ -313,15 +617,18 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
     if (current.userVote === direction) {
       // Undo vote
       // Optimistic update
-      setVotes(prev => ({
-        ...prev,
-        [key]: {
-          ...prev[key],
-          up: direction === 'up' ? prev[key].up - 1 : prev[key].up,
-          down: direction === 'down' ? prev[key].down - 1 : prev[key].down,
-          userVote: null
-        }
-      }));
+      setVotes(prev => {
+        const curr = prev[key] || { up: 0, down: 0, userVote: null };
+        return {
+          ...prev,
+          [key]: {
+            ...curr,
+            up: direction === 'up' ? Math.max(0, curr.up - 1) : curr.up,
+            down: direction === 'down' ? Math.max(0, curr.down - 1) : curr.down,
+            userVote: null
+          }
+        };
+      });
 
       const { error } = await supabase
         .from('itinerary_votes')
@@ -342,10 +649,11 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
       
       // Optimistic update
       setVotes(prev => {
-        const nextUp = direction === 'up' ? prev[key].up + 1 : prev[key].up;
-        const nextDown = direction === 'down' ? prev[key].down + 1 : prev[key].down;
-        const finalUp = oldDirection === 'up' ? nextUp - 1 : nextUp;
-        const finalDown = oldDirection === 'down' ? nextDown - 1 : nextDown;
+        const curr = prev[key] || { up: 0, down: 0, userVote: null };
+        const nextUp = direction === 'up' ? curr.up + 1 : curr.up;
+        const nextDown = direction === 'down' ? curr.down + 1 : curr.down;
+        const finalUp = oldDirection === 'up' ? Math.max(0, nextUp - 1) : nextUp;
+        const finalDown = oldDirection === 'down' ? Math.max(0, nextDown - 1) : nextDown;
         
         return {
           ...prev,
@@ -865,115 +1173,27 @@ export default function SharedItineraryPage({ params }: { params: { token: strin
         </div>
       </section>
 
-      {/* ─── LIVE GROUP CHAT SECTION ─── */}
-      <section className="max-w-7xl mx-auto px-6 pb-16 no-print">
-        <div className="max-w-3xl mx-auto">
-          <div className="flex items-center justify-between mb-5">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Live Group Chat
-            </h2>
-            <span className="text-xs text-[#80848E]">{activePlanners} viewer{activePlanners !== 1 ? 's' : ''} online</span>
-          </div>
-
-          {/* Name Setup */}
-          {!chatNameSet && (
-            <div className="mb-4 p-4 rounded-2xl border flex gap-3 items-center" style={{ background: 'rgba(232,124,90,0.05)', borderColor: 'rgba(232,124,90,0.2)' }}>
-              <input
-                type="text"
-                placeholder="Enter your name to join the chat"
-                value={chatGuestName}
-                onChange={(e) => setChatGuestName(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && chatGuestName.trim() && setChatNameSet(true)}
-                className="flex-1 px-3 py-2 rounded-xl text-sm outline-none"
-                style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid #242132', color: '#E4E6EB' }}
-              />
-              <button
-                onClick={() => chatGuestName.trim() && setChatNameSet(true)}
-                className="px-4 py-2 rounded-xl text-sm font-bold text-white border-none cursor-pointer"
-                style={{ background: 'linear-gradient(135deg, #E87C5A, #D4A853)' }}
-              >
-                Join
-              </button>
-            </div>
-          )}
-
-          {/* Messages */}
-          <div className="rounded-[24px] border overflow-hidden" style={{ background: '#151221', borderColor: '#242132' }}>
-            <div className="h-[280px] overflow-y-auto px-5 py-4 flex flex-col gap-4">
-              {chatMessages.length === 0 && (
-                <div className="h-full flex items-center justify-center">
-                  <p className="text-sm text-[#80848E] text-center">No messages yet. Be the first to say something! 👋<br/><span className="text-xs">Messages sync in real-time across all viewers of this link.</span></p>
-                </div>
-              )}
-              {chatMessages.map((msg) => (
-                <div key={msg.id} className="flex gap-3">
-                  <div className="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-white text-xs font-bold bg-gradient-to-br from-[#E87C5A] to-[#D4A853]">
-                    {msg.sender.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex items-baseline gap-2 mb-0.5">
-                      <span className="text-xs font-semibold text-white">{msg.sender}</span>
-                      <span className="text-[10px] text-[#80848E]">{msg.timestamp}</span>
-                    </div>
-                    {msg.isSuggestion ? (
-                      <div className="rounded-xl p-3 mt-1" style={{ background: 'rgba(232,124,90,0.08)', border: '1px solid rgba(232,124,90,0.2)' }}>
-                        <div className="text-[10px] font-bold uppercase tracking-wider mb-1 text-[#E87C5A]">Proposed for Day {msg.dayAssociation}</div>
-                        <div className="text-sm text-white font-medium">{msg.text}</div>
-                      </div>
-                    ) : (
-                      <p className="text-sm text-[#949BA4] leading-relaxed">{msg.text}</p>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Input */}
-            <div className="px-5 py-4 border-t" style={{ borderColor: '#242132' }}>
-              <form onSubmit={sendChatMessage} className="flex flex-col gap-2">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder={chatNameSet ? `Message as ${chatGuestName}...` : 'Set your name above to chat'}
-                    disabled={!chatNameSet}
-                    className="flex-1 px-4 py-2.5 rounded-xl text-sm outline-none disabled:opacity-50"
-                    style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid #242132', color: '#E4E6EB' }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={!chatNameSet || !chatInput.trim()}
-                    className="px-5 py-2.5 rounded-xl text-sm font-bold text-white border-none cursor-pointer transition-all hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed"
-                    style={{ background: 'linear-gradient(135deg, #E87C5A, #D4A853)' }}
-                  >
-                    Send
-                  </button>
-                </div>
-                <label className="flex items-center gap-2 cursor-pointer text-xs text-[#80848E]">
-                  <input
-                    type="checkbox"
-                    checked={isSuggestion}
-                    onChange={(e) => setIsSuggestion(e.target.checked)}
-                    className="rounded"
-                  />
-                  Propose as activity for Day
-                  {isSuggestion && (
-                    <select
-                      value={suggestionDay}
-                      onChange={(e) => setSuggestionDay(Number(e.target.value))}
-                      className="ml-1 text-xs rounded px-2 py-0.5 outline-none"
-                      style={{ background: '#1C1A2E', border: '1px solid #242132', color: '#E4E6EB' }}
-                    >
-                      {[1,2,3,4,5,6,7].map(d => <option key={d} value={d}>{d}</option>)}
-                    </select>
-                  )}
-                </label>
-              </form>
-            </div>
-          </div>
-        </div>
+      {/* ─── LIVE GROUP CO-PLANNING CHAT ─── */}
+      <section className="max-w-7xl mx-auto px-6 pb-20 no-print">
+        <CollabChat
+          messages={chatMessages}
+          onSendMessage={handleSendCollabMessage}
+          onVote={handleVoteCollabMessage}
+          onAddToItinerary={handleAddCollabActivityToItinerary}
+          roomCode={activeRoomCode}
+          destination={itinerary?.destination || 'Expedition'}
+          days={itineraryData?.days?.map(d => ({
+            day: d.day,
+            title: d.title,
+            activities: d.activities
+          })) || []}
+          activePlannersCount={activePlanners}
+          currentUserId={currentUserId}
+          currentUserName={chatGuestName}
+          onChangeUserName={handleChangeUserName}
+          collabLinkCopied={collabLinkCopied}
+          onCopyLink={handleCopyCollabLink}
+        />
       </section>
 
       {/* ─── FOOTER ─── */}

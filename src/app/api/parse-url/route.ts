@@ -47,7 +47,7 @@ export async function POST(req: Request) {
         }
 
         const items = await apifyRes.json();
-        if (Array.isArray(items) && items.length > 0) {
+        if (Array.isArray(items) && items.length > 0 && !items[0].error) {
           const post = items[0];
           const caption = post.caption || '';
           const locationName = post.locationName || '';
@@ -57,11 +57,12 @@ export async function POST(req: Request) {
           extractedText = `${caption}\nLocation Tag: ${locationName}`;
           console.log(`[TripEvo Parser] Successfully scraped Instagram caption length: ${caption.length}`);
         } else {
-          console.warn('[TripEvo Parser] Apify returned empty dataset. Falling back to simulation.');
+          const errDesc = items?.[0]?.errorDescription || 'Could not fetch live reel details. Verify URL is public or retry.';
+          console.warn(`[TripEvo Parser] Apify dataset not valid or post not found (${errDesc}). Falling back to simulation.`);
           return NextResponse.json({
             title: 'Simulated Instagram Reel Gems',
             places: ['Ubud Sacred Monkey Forest', 'Tegalalang Rice Terrace', 'Campuhan Ridge Walk'],
-            info: 'Could not fetch live reel details. Verify URL is public or retry.'
+            info: errDesc
           });
         }
       } catch (err: any) {

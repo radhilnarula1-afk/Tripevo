@@ -129,28 +129,33 @@ export function buildGoogleMapsURL(query: string, near: string): string {
  * Used for the "Complete Your Trip" footer cost breakdown.
  */
 export function estimateHotelNightlyRate(budgetTier: string): number {
-  const rates: Record<string, number> = {
-    budget: 1500,
-    mid: 3500,
-    premium: 8000,
-    luxury: 18000,
-  };
-  return rates[budgetTier?.toLowerCase()] ?? 3500;
+  const b = (budgetTier || '').toLowerCase();
+  if (b.includes('backpacker') || b.includes('budget')) return 1800;
+  if (b.includes('balanced') || b.includes('mid')) return 5500;
+  if (b.includes('premium') && b.includes('luxury')) return 15000;
+  if (b.includes('luxury')) return 18000;
+  if (b.includes('premium')) return 9500;
+  return 5500;
 }
 
 /**
- * Infers TravelerType from the app's travelers state string.
+ * Infers TravelerType and exact adult/child counts from the app's travelers state string.
  */
 export function inferTravelerType(travelers: string): TripProfile {
   const t = travelers?.toLowerCase() || '';
+  const numMatch = t.match(/\d+/);
+  const count = numMatch ? Math.max(1, parseInt(numMatch[0], 10)) : 1;
+
   if (t.includes('children') || t.includes('family') || t.includes('kids')) {
-    return { travelerType: 'children', adults: 2, children: 2 };
+    const adults = Math.max(1, Math.ceil(count / 2));
+    const children = Math.max(1, count - adults);
+    return { travelerType: 'children', adults, children };
   }
-  if (t.includes('couple') || t.includes('2')) {
+  if (t.includes('couple') || count === 2) {
     return { travelerType: 'couple', adults: 2 };
   }
-  if (t.includes('group') || t.includes('5+')) {
-    return { travelerType: 'group', adults: 5 };
+  if (t.includes('group') || count >= 3) {
+    return { travelerType: 'group', adults: count };
   }
   return { travelerType: 'solo', adults: 1 };
 }

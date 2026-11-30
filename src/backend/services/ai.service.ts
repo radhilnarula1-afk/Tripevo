@@ -28,6 +28,7 @@ YOU MUST build every single day's activities around these preferences ONLY. Do N
 
   const days = preferences.durationDays || 7;
   const budgetTier = preferences.vibe || 'Premium Luxury';
+  const travelersLabel = preferences.travelers || '1 Traveler';
 
   // Real-world per-day cost benchmarks (INR) by destination cost tier × budget level
   // These are approximate ranges — AI should use its knowledge to pick the right band
@@ -35,6 +36,7 @@ YOU MUST build every single day's activities around these preferences ONLY. Do N
 BUDGET CALCULATION RULES — compute all budget figures from scratch based on real costs:
 - Destination: "${destination}" — research its ACTUAL cost of living for tourists
 - Trip duration: ${days} days
+- Travelers: ${travelersLabel} (scale group activities & rooms accordingly!)
 - Budget tier: "${budgetTier}"
 
 Per-day cost benchmarks (INR) by destination type:
@@ -114,65 +116,78 @@ JSON structure (replace ALL placeholder values with real computed ones):
 
 
   if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY !== 'dummy_key') {
-    try {
-      console.log(`[TripEvo] Using Groq openai/gpt-oss-120b for: ${destination}`);
-      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
-          messages: [
-            {
-              role: 'system',
-              content: `You are TripEvo, a precision travel itinerary engine. You output ONLY raw JSON — never markdown, never prose. Every itinerary you produce is deeply specific to the exact destination requested. You always use real, accurate geographic coordinates for map locations.`
-            },
-            { role: 'user', content: prompt }
-          ],
-          temperature: 0.7,
-          response_format: { type: 'json_object' }
-        })
-      });
+    const groqModels = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+    for (const groqModel of groqModels) {
+      try {
+        console.log(`[TripEvo] Using Groq ${groqModel} for: ${destination}`);
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 18000);
+        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: groqModel,
+            messages: [
+              {
+                role: 'system',
+                content: `You are TripEvo, a precision travel itinerary engine. You output ONLY raw JSON — never markdown, never prose. Every itinerary you produce is deeply specific to the exact destination requested. You always use real, accurate geographic coordinates for map locations.`
+              },
+              { role: 'user', content: prompt }
+            ],
+            temperature: 0.7,
+            response_format: { type: 'json_object' }
+          })
+        });
+        clearTimeout(timeoutId);
 
-      if (response.ok) {
-        const data = await response.json();
-        const content = data.choices[0]?.message?.content;
-        if (content) {
-          const parsed = JSON.parse(content);
-          console.log(`[TripEvo] Groq generated itinerary for "${destination}" with ${parsed.days?.length || 0} days`);
-          return parsed;
+        if (response.ok) {
+          const data = await response.json();
+          const content = data.choices[0]?.message?.content;
+          if (content) {
+            const parsed = JSON.parse(content);
+            console.log(`[TripEvo] Groq (${groqModel}) generated itinerary for "${destination}" with ${parsed.days?.length || 0} days`);
+            return parsed;
+          }
+        } else {
+          const errText = await response.text();
+          console.warn(`[TripEvo] Groq (${groqModel}) API error ${response.status}:`, errText);
         }
-      } else {
-        const errText = await response.text();
-        console.warn(`[TripEvo] Groq API error ${response.status}:`, errText);
+      } catch (groqError) {
+        console.error(`[TripEvo] Groq (${groqModel}) failed:`, groqError);
       }
-    } catch (groqError) {
-      console.error('[TripEvo] Groq generation failed. Falling back to Gemini:', groqError);
     }
   }
 
-  // Fallback to Gemini
-  console.log(`[TripEvo] Using Gemini for: ${destination}`);
-  const model = genAI.getGenerativeModel({ model: 'gemini-flash-latest' });
-  try {
-    const result = await model.generateContent(prompt);
-    const responseText = result.response.text();
-    const match = responseText.match(/\{[\s\S]*\}/);
-    if (match) return JSON.parse(match[0]);
-    return JSON.parse(responseText);
-  } catch (e: any) {
-    console.error('[TripEvo] Gemini generation error:', e);
-    return {
-      days: [],
-      map_locations: [],
-      total_budget: '0',
-      budget_usage_pct: 0,
-      budget_categories: [],
-      visa_info: { type: 'N/A', cost: 'N/A', duration: 'N/A' }
-    };
+  // Fallback to Gemini (try gemini-3.8-flash, then gemini-flash-latest)
+  for (const geminiModel of ['gemini-3.8-flash', 'gemini-flash-latest']) {
+    try {
+      console.log(`[TripEvo] Using Gemini (${geminiModel}) for: ${destination}`);
+      const model = genAI.getGenerativeModel({
+        model: geminiModel,
+        generationConfig: { responseMimeType: 'application/json' },
+      });
+      const result = await model.generateContent(prompt);
+      const responseText = result.response.text();
+      const match = responseText.match(/\{[\s\S]*\}/);
+      if (match) return JSON.parse(match[0]);
+      return JSON.parse(responseText);
+    } catch (e: any) {
+      console.error(`[TripEvo] Gemini (${geminiModel}) generation error:`, e?.message || e);
+    }
   }
+
+  return {
+    days: [],
+    map_locations: [],
+    total_budget: '0',
+    budget_usage_pct: 0,
+    budget_categories: [],
+    visa_info: { type: 'N/A', cost: 'N/A', duration: 'N/A' }
+  };
 }
 
 export async function extractPlacesFromText(text: string): Promise<string[]> {

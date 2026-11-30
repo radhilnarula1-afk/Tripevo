@@ -1,16 +1,18 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import DateRangePicker from '@/frontend/components/DateRangePicker';
 import { VibeCheck } from '@/frontend/components/preferences/VibeCheck';
 import { createClient } from '@/backend/db/supabase/client';
 import HeroSection from '@/frontend/components/HeroSection';
+import { SearchMetadata } from '@/frontend/components/search/SearchBar';
 import ContentParser from '@/frontend/components/ContentParser';
 import DayDiscoveryWidget from '@/frontend/components/itinerary/DayDiscoveryWidget';
 import VisaRequirementWidget from '@/frontend/components/VisaRequirementWidget';
 import TrendPanel from '@/frontend/components/trends/TrendPanel';
 import AuthButton from '@/frontend/components/AuthButton';
-import CollabChat from '@/frontend/components/collab/CollabChat';
+import CollabChat, { generateTripRoomCode } from '@/frontend/components/collab/CollabChat';
 import CollabFeatureBanner from '@/frontend/components/collab/CollabFeatureBanner';
 import { buildBookingURL, buildGoibiboURL, buildGetYourGuideURL, buildZomatoURL, buildGoogleMapsURL, estimateHotelNightlyRate, inferTravelerType } from '@/backend/utils/affiliates';
 
@@ -25,8 +27,11 @@ interface DayItinerary {
 
 interface MapLocation {
   name: string;
-  top: number;
-  left: number;
+  top?: number;
+  left?: number;
+  lat?: number;
+  lng?: number;
+  day?: number;
 }
 
 interface BudgetCategory {
@@ -83,17 +88,26 @@ interface CollabActivity {
 
 interface ChatMessage {
   id: string;
+  senderId?: string;
   sender: string;
-  avatarClass: string;
+  avatarClass?: string;
+  avatarColor?: string;
   text: string;
   timestamp: string;
-  votes: number;
-  userVoted: 'up' | 'down' | null;
+  channelId?: string;
+  votes?: number;
+  upvotes?: number;
+  downvotes?: number;
+  voters?: Record<string, 'up' | 'down'>;
+  userVoted?: 'up' | 'down' | null;
   isSuggestion?: boolean;
   dayAssociation?: number;
+  addedToItinerary?: boolean;
+  reactions?: Record<string, number>;
 }
 
 export default function TripEvoApp() {
+  const router = useRouter();
   const supabase = createClient();
 
   // Global App States
@@ -338,28 +352,20 @@ export default function TripEvoApp() {
   ]);
 
   // Collaborative Chat States
+  const [collabUserName, setCollabUserName] = useState('You');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
     {
       id: 'm1',
-      sender: 'Aria',
-      avatarClass: 'av-purple',
-      text: 'Hey everyone! Welcome to TripEvo active co-planning sandbox. Bali coordinates loaded!',
-      timestamp: '12:04 PM',
-      votes: 3,
-      userVoted: null
-    },
-    {
-      id: 'm2',
-      sender: 'Zara',
-      avatarClass: 'av-orange',
-      text: 'This is gorgeous! The sunset catamaran cruise on Day 1 looks absolutely perfect. I already voted yes!',
-      timestamp: '12:05 PM',
-      votes: 5,
+      sender: 'TripEvo Bot',
+      avatarClass: 'bg-gradient-to-tr from-[#E87C5A] to-[#D4A853]',
+      text: 'Co-planning room ready! Propose activities for any day, vote with your crew, and click "+ Add to Itinerary" to sync them directly onto your live map.',
+      timestamp: 'Just now',
+      votes: 1,
       userVoted: null
     }
   ]);
   
-  const [groupCode, setGroupCode] = useState('TEVE-8Y4B');
+  const [groupCode, setGroupCode] = useState<string>(() => generateTripRoomCode('Tokyo'));
   const [inputGroupCode, setInputGroupCode] = useState('');
   const [isSyncingSession, setIsSyncingSession] = useState(false);
   const [isSessionConnected, setIsSessionConnected] = useState(false);
@@ -510,11 +516,46 @@ export default function TripEvoApp() {
 
   // Ref to the live Supabase channel so broadcastEvent can reuse it
   const supabaseChannelRef = React.useRef<any>(null);
+  const localChannelRef = React.useRef<BroadcastChannel | null>(null);
+
+  // Per-tab unique user ID for real-time collaboration
+  const [currentUserId, setCurrentUserId] = useState<string>('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let uid = sessionStorage.getItem('tripevo_user_id');
+    if (!uid) {
+      uid = `user_host_${Math.random().toString(36).substring(2, 9)}`;
+      sessionStorage.setItem('tripevo_user_id', uid);
+    }
+    setCurrentUserId(uid);
+  }, []);
+
+  const currentUserIdRef = React.useRef(currentUserId);
+  currentUserIdRef.current = currentUserId;
+  const collabUserNameRef = React.useRef(collabUserName);
+  collabUserNameRef.current = collabUserName;
 
   // Synchronize Theme Attribute
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  // Read ?room= param on mount to auto-connect to invited co-planning session
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    if (roomParam) {
+      const code = roomParam.trim().toUpperCase();
+      setGroupCode(code);
+      setIsSessionConnected(true);
+      setCollabConnectionStatus('connected_local');
+      setTimeout(() => {
+        document.getElementById('collab-section')?.scrollIntoView({ behavior: 'smooth' });
+      }, 500);
+    }
+  }, []);
 
   // Fetch user profile and saved trips on login
   useEffect(() => {
@@ -811,13 +852,13 @@ export default function TripEvoApp() {
       }
 
       const badgeText = loc.isResting ? '🌴 Rest & Leisure' : ('📍 Day ' + (activeDayIdx + 1) + ' · Stop ' + loc.stopNum);
-      const descHtml = loc.desc ? ('<div style="font-size:11px;color:var(--text-secondary);line-height:1.4;">' + loc.desc + '</div>') : '';
+      const descHtml = loc.desc ? ('<div style="font-size:11px;color:#334155;line-height:1.4;margin-top:2px;">' + loc.desc + '</div>') : '';
       const popupContent = `
-        <div class="pin-popup-wrapper">
-          <div style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;color:${isFocused ? '#E87C5A' : (loc.isResting ? '#6366F1' : '#D4A853')};text-transform:uppercase;letter-spacing:0.06em;margin-bottom:3px;">
+        <div class="pin-popup-wrapper" style="color:#000000;">
+          <div style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;color:${isFocused ? '#EA580C' : (loc.isResting ? '#4F46E5' : '#D97706')};text-transform:uppercase;letter-spacing:0.06em;margin-bottom:3px;">
             ${badgeText}
           </div>
-          <strong style="display:block;font-size:13px;color:var(--text-primary);line-height:1.25;margin-bottom:4px;">${loc.name}</strong>
+          <strong style="display:block;font-size:13px;font-weight:700;color:#000000;line-height:1.25;margin-bottom:2px;">${loc.name}</strong>
           ${descHtml}
         </div>
       `;
@@ -974,17 +1015,34 @@ export default function TripEvoApp() {
     }
   };
 
-  // Trigger vibe check flow
-  const handlePlanTrip = (searchDest?: string) => {
-    if (searchDest) {
-      setDestination(searchDest);
-    } else if (!destination) {
-      triggerCustomToast('Please enter a destination to start planning your trip.');
+  // Navigate to dedicated /itinerary-generate page only when destination, dates, and travelers are provided
+  const handlePlanTrip = (searchDest?: string, meta?: SearchMetadata) => {
+    const targetDest = (searchDest ?? destination).trim();
+    const startVal = meta?.start || dateRange.start;
+    const endVal = meta?.end || dateRange.end;
+    const travelersVal = meta?.travelers;
+
+    if (!targetDest || !startVal || !endVal || !travelersVal) {
+      triggerCustomToast('Please select a destination, travel dates, and number of travelers.');
+      const input = document.getElementById('main-destination-input');
+      if (input) {
+        input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => input.focus(), 400);
+      }
       return;
     }
-    setShowVibeCheck(true);
-    // Scroll to top of hero to see vibe check board clearly
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    const params = new URLSearchParams();
+    params.set('destination', targetDest);
+    params.set('start', startVal);
+    params.set('end', endVal);
+    params.set('travelers', travelersVal);
+    if (budgetLevel) params.set('budget', budgetLevel);
+    if (typeof meta?.lat === 'number' && typeof meta?.lon === 'number') {
+      params.set('lat', String(meta.lat));
+      params.set('lon', String(meta.lon));
+    }
+    router.push(`/itinerary-generate?${params.toString()}`);
   };
 
   // Dynamic fetch itinerary data
@@ -1041,6 +1099,24 @@ export default function TripEvoApp() {
         setItineraryId(data.itinerary_id);
         setActiveDayIdx(0);
 
+        // Generate trip-specific isolated room code and reset chat to destination crew
+        const tripRoom = generateTripRoomCode(destination, data.itinerary_id || data.share_token);
+        setGroupCode(tripRoom);
+        setIsSessionConnected(true);
+        setChatMessages([
+          {
+            id: `msg-welcome-${Date.now()}`,
+            sender: 'TripEvo Bot',
+            avatarClass: 'bg-gradient-to-tr from-[#E87C5A] to-[#D4A853]',
+            text: `Welcome to the ${destination} expedition crew! Room ${tripRoom} is open. Use the day tabs to pitch spots, vote with your travelers, and click "+ Add to Itinerary" to sync them directly onto the live map.`,
+            timestamp: 'Just now',
+            upvotes: 0,
+            downvotes: 0,
+            voters: {},
+            userVoted: null
+          }
+        ]);
+
         // Smooth scroll to itinerary presentation view
         setTimeout(() => {
           const viewSection = document.getElementById('itinerary-view');
@@ -1086,11 +1162,15 @@ export default function TripEvoApp() {
       }
     }
     
-    // 2. Browser BroadcastChannel — multi-tab sync (same origin, same room code)
+    // 2. Browser BroadcastChannel — persistent multi-tab sync across all local tabs
     try {
-      const localChannel = new BroadcastChannel(`tripevo-collab-${groupCode.toLowerCase()}`);
-      localChannel.postMessage({ event, payload });
-      localChannel.close();
+      if (localChannelRef.current) {
+        localChannelRef.current.postMessage({ event, payload });
+      } else {
+        const tempChannel = new BroadcastChannel(`tripevo-collab-${groupCode.toLowerCase()}`);
+        tempChannel.postMessage({ event, payload });
+        setTimeout(() => tempChannel.close(), 1000);
+      }
     } catch (err) {
       console.warn('Local tab broadcast failed:', err);
     }
@@ -1114,7 +1194,7 @@ export default function TripEvoApp() {
       supabaseChannel = supabase.channel(channelName, {
         config: {
           broadcast: { self: true },
-          presence: { key: 'Rajiv' }
+          presence: { key: collabUserName || 'Host' }
         }
       });
 
@@ -1132,24 +1212,31 @@ export default function TripEvoApp() {
               day: payload.dayAssociation || 1,
               title: payload.text,
               proposedBy: payload.sender,
-              votes: payload.votes || 1,
+              votes: payload.upvotes || payload.votes || 1,
               userVoted: null
             }];
           });
         }
       });
 
-      // Synchronize chat bubble votes — payload is the full updated message
+      // Synchronize chat bubble votes with separate up/down counts
       supabaseChannel.on('broadcast', { event: 'vote_cast' }, ({ payload }: any) => {
-        setChatMessages(prev => {
-          const exists = prev.some(m => m.id === payload.id);
-          if (exists) {
-            // Update vote count, but keep userVoted as null for other tabs (they didn't vote)
-            return prev.map(m => m.id === payload.id ? { ...m, votes: payload.votes } : m);
-          }
-          // Message not in this tab yet — add it so the vote count shows
-          return [...prev, { ...payload, userVoted: null }];
-        });
+        setChatMessages(prev =>
+          prev.map(m => {
+            if (m.id !== payload.id) return m;
+            const voters = payload.voters || {};
+            const voterKey = currentUserIdRef.current || currentUserId || collabUserNameRef.current || collabUserName || 'host';
+            const upCount = typeof payload.upvotes === 'number' ? payload.upvotes : Object.values(voters).filter(v => v === 'up').length;
+            const downCount = typeof payload.downvotes === 'number' ? payload.downvotes : Object.values(voters).filter(v => v === 'down').length;
+            return {
+              ...m,
+              voters,
+              upvotes: upCount,
+              downvotes: downCount,
+              userVoted: voters[voterKey] || null
+            };
+          })
+        );
       });
 
       // Synchronize activities list votes
@@ -1167,6 +1254,13 @@ export default function TripEvoApp() {
         });
       });
 
+      // Synchronize chat message updates (e.g. added to itinerary)
+      supabaseChannel.on('broadcast', { event: 'chat_message_updated' }, ({ payload }: any) => {
+        setChatMessages(prev =>
+          prev.map(m => m.id === payload.id ? { ...m, ...payload } : m)
+        );
+      });
+
       // Presence tracking of online planners
       supabaseChannel.on('presence', { event: 'sync' }, () => {
         const presenceState = supabaseChannel.presenceState();
@@ -1177,7 +1271,6 @@ export default function TripEvoApp() {
       supabaseChannel.subscribe((status: string) => {
         if (status === 'SUBSCRIBED') {
           setCollabConnectionStatus('connected_supabase');
-          // Store channel in ref so broadcastEvent can reuse it
           supabaseChannelRef.current = supabaseChannel;
           supabaseChannel.track({ online_at: new Date().toISOString() });
         } else {
@@ -1185,56 +1278,73 @@ export default function TripEvoApp() {
           setActivePlannersCount(3);
         }
       });
-    } else {
-      // Local fallback channel setup
-      setCollabConnectionStatus('connected_local');
-      setActivePlannersCount(3); // Rajiv, Zara, Aria
+    }
 
-      try {
-        localChannel = new BroadcastChannel(`tripevo-collab-${groupCode.toLowerCase()}`);
-        localChannel.onmessage = (e: MessageEvent) => {
-          const { event, payload } = e.data;
-          
-          if (event === 'chat_message') {
-            setChatMessages(prev => {
-              if (prev.some(m => m.id === payload.id)) return prev;
-              return [...prev, payload];
-            });
-            if (payload.isSuggestion) {
-              setCollabActivities(prev => {
-                if (prev.some(act => act.id === `collab-${payload.id}`)) return prev;
-                return [...prev, {
-                  id: `collab-${payload.id}`,
-                  day: payload.dayAssociation || 1,
-                  title: payload.text,
-                  proposedBy: payload.sender,
-                  votes: payload.votes || 1,
-                  userVoted: null
-                }];
-              });
-            }
-          } else if (event === 'vote_cast') {
-            setChatMessages(prev => {
-              const exists = prev.some(m => m.id === payload.id);
-              if (exists) {
-                return prev.map(m => m.id === payload.id ? { ...m, votes: payload.votes } : m);
-              }
-              return [...prev, { ...payload, userVoted: null }];
-            });
-          } else if (event === 'activity_vote') {
-            setCollabActivities(prev =>
-              prev.map(act => act.id === payload.activityId ? { ...act, votes: payload.votes } : act)
-            );
-          } else if (event === 'activity_added') {
+    // Always connect persistent BroadcastChannel for instant local cross-tab sync
+    try {
+      const channelName = `tripevo-collab-${groupCode.toLowerCase()}`;
+      localChannel = new BroadcastChannel(channelName);
+      localChannelRef.current = localChannel;
+      if (!isSupabaseConfigured) {
+        setCollabConnectionStatus('connected_local');
+        setActivePlannersCount(3);
+      }
+
+      localChannel.onmessage = (e: MessageEvent) => {
+        const { event, payload } = e.data || {};
+        
+        if (event === 'chat_message') {
+          setChatMessages(prev => {
+            if (prev.some(m => m.id === payload.id)) return prev;
+            return [...prev, payload];
+          });
+          if (payload.isSuggestion) {
             setCollabActivities(prev => {
-              if (prev.some(act => act.id === payload.id)) return prev;
-              return [...prev, payload];
+              if (prev.some(act => act.id === `collab-${payload.id}`)) return prev;
+              return [...prev, {
+                id: `collab-${payload.id}`,
+                day: payload.dayAssociation || 1,
+                title: payload.text,
+                proposedBy: payload.sender,
+                votes: payload.upvotes || payload.votes || 1,
+                userVoted: null
+              }];
             });
           }
-        };
-      } catch (err) {
-        console.warn('Local broadcast initialization failed:', err);
-      }
+        } else if (event === 'vote_cast') {
+          setChatMessages(prev =>
+            prev.map(m => {
+              if (m.id !== payload.id) return m;
+              const voters = payload.voters || {};
+              const voterKey = currentUserIdRef.current || currentUserId || collabUserNameRef.current || collabUserName || 'host';
+              const upCount = typeof payload.upvotes === 'number' ? payload.upvotes : Object.values(voters).filter(v => v === 'up').length;
+              const downCount = typeof payload.downvotes === 'number' ? payload.downvotes : Object.values(voters).filter(v => v === 'down').length;
+              return {
+                ...m,
+                voters,
+                upvotes: upCount,
+                downvotes: downCount,
+                userVoted: voters[voterKey] || null
+              };
+            })
+          );
+        } else if (event === 'activity_vote') {
+          setCollabActivities(prev =>
+            prev.map(act => act.id === payload.activityId ? { ...act, votes: payload.votes } : act)
+          );
+        } else if (event === 'activity_added') {
+          setCollabActivities(prev => {
+            if (prev.some(act => act.id === payload.id)) return prev;
+            return [...prev, payload];
+          });
+        } else if (event === 'chat_message_updated') {
+          setChatMessages(prev =>
+            prev.map(m => m.id === payload.id ? { ...m, ...payload } : m)
+          );
+        }
+      };
+    } catch (err) {
+      console.warn('Local broadcast initialization failed:', err);
     }
 
     return () => {
@@ -1244,6 +1354,7 @@ export default function TripEvoApp() {
       }
       if (localChannel) {
         localChannel.close();
+        localChannelRef.current = null;
       }
     };
   }, [isSessionConnected, groupCode]);
@@ -1295,139 +1406,69 @@ export default function TripEvoApp() {
       setIsSyncingSession(false);
       setIsSessionConnected(true);
       
-      // Sync simulated joining activities
-      setTimeout(() => {
-        const welcomeMsgId = `m-welcome-${Date.now()}`;
-        const joinMsg: ChatMessage = {
-          id: welcomeMsgId,
-          sender: 'System',
-          avatarClass: '',
-          text: `Rajiv joined session lobby ${targetCode}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          votes: 0,
-          userVoted: null
-        };
-        setChatMessages(prev => [...prev, joinMsg]);
-        broadcastEvent('chat_message', joinMsg);
-
-        if (isSimulatingGroup) {
-          setTimeout(() => {
-            const zMsg: ChatMessage = {
-              id: `m-zara-${Date.now()}`,
-              sender: 'Zara',
-              avatarClass: 'av-orange',
-              text: `Hey Rajiv! Thrilled you joined room ${targetCode}! We were just locking in Day 3's secret waterfall trail. Tell us your thoughts!`,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              votes: 4,
-              userVoted: null
-            };
-            setChatMessages(prev => [...prev, zMsg]);
-            broadcastEvent('chat_message', zMsg);
-          }, 1500);
-        }
-      }, 800);
-    }, 1500);
+      const welcomeMsgId = `m-welcome-${Date.now()}`;
+      const joinMsg: ChatMessage = {
+        id: welcomeMsgId,
+        sender: 'System',
+        avatarClass: '',
+        text: `${collabUserName || 'A traveler'} joined room ${targetCode}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        votes: 0,
+        userVoted: null
+      };
+      setChatMessages(prev => [...prev, joinMsg]);
+      broadcastEvent('chat_message', joinMsg);
+      triggerCustomToast(`Connected to room ${targetCode}!`);
+    }, 600);
   };
 
   // Copy sharing link with unique generated room token
   const copyCollabLink = () => {
-    const randomCode = `TEVE-${Math.floor(1000 + Math.random() * 9000)}`;
-    setGroupCode(randomCode);
     setIsSessionConnected(true);
+    const room = groupCode || generateTripRoomCode(destination, itineraryId || shareToken);
+    setGroupCode(room);
 
-    // Share URL: if we have a share token use /share/[token]?room=CODE, else use /?room=CODE
     const baseUrl = shareToken
-      ? `${window.location.origin}/share/${shareToken}?room=${randomCode}`
-      : `${window.location.origin}/?room=${randomCode}`;
+      ? `${window.location.origin}/share/${shareToken}?room=${room}`
+      : `${window.location.origin}/?room=${room}`;
     navigator.clipboard.writeText(baseUrl);
     setCollabLinkCopied(true);
-
-    if (isSimulatingGroup) {
-      setTimeout(() => {
-        const s1: ChatMessage = {
-          id: `m-sys-z-${Date.now()}`,
-          sender: 'System',
-          avatarClass: '',
-          text: 'Zara joined the co-planning lobby',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          votes: 0,
-          userVoted: null
-        };
-        setChatMessages(prev => [...prev, s1]);
-        broadcastEvent('chat_message', s1);
-
-        setTimeout(() => {
-          const s2: ChatMessage = {
-            id: `m-sys-k-${Date.now()}`,
-            sender: 'System',
-            avatarClass: '',
-            text: 'Kabir joined the co-planning lobby',
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            votes: 0,
-            userVoted: null
-          };
-          setChatMessages(prev => [...prev, s2]);
-          broadcastEvent('chat_message', s2);
-
-          setTimeout(() => {
-            const zMsg: ChatMessage = {
-              id: `m-zara-${Date.now()}`,
-              sender: 'Zara',
-              avatarClass: 'av-orange',
-              text: `Yo! Connection synced. Rajiv, the sunset catamaran cruise on Day 1 looks spectacular. Let's make it happen!`,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              votes: 7,
-              userVoted: null
-            };
-            setChatMessages(prev => [...prev, zMsg]);
-            broadcastEvent('chat_message', zMsg);
-
-            // Increment votes on Day 1 proposal
-            setTimeout(() => {
-              setCollabActivities(prev =>
-                prev.map(act => {
-                  if (act.id === 'c1') {
-                    broadcastEvent('activity_vote', { activityId: 'c1', votes: 7 });
-                    return { ...act, votes: 7 };
-                  }
-                  return act;
-                })
-              );
-            }, 1000);
-
-          }, 1500);
-        }, 1200);
-      }, 2000);
-    }
-
+    triggerCustomToast(`Invite link copied for room ${room}!`);
     setTimeout(() => setCollabLinkCopied(false), 3000);
   };
 
-  // Submit Rajiv's custom chat message / suggestion
-  const handleCollabSendMessage = (text: string, isProposal: boolean, day: number) => {
+  // Submit custom chat message or proposal
+  const handleCollabSendMessage = (text: string, isProposal: boolean, day: number, channelId: string = 'general') => {
     if (!text.trim()) return;
 
-    const messageId = `msg-${Date.now()}`;
+    const messageId = `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const newMsg: ChatMessage = {
       id: messageId,
-      sender: 'Rajiv (You)',
-      avatarClass: 'av-blue',
-      text: text,
+      senderId: currentUserId || 'host',
+      sender: collabUserName || 'You',
+      avatarClass: 'bg-gradient-to-tr from-[#007AFF] to-[#5856D6]',
+      text: text.trim(),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      votes: 1,
-      userVoted: 'up',
+      channelId: channelId,
+      upvotes: 0,
+      downvotes: 0,
+      voters: {},
+      userVoted: null,
       isSuggestion: isProposal,
-      dayAssociation: isProposal ? day : undefined
+      dayAssociation: isProposal ? day : (channelId !== 'all' ? day : undefined)
     };
 
-    setChatMessages(prev => [...prev, newMsg]);
+    setChatMessages(prev => {
+      if (prev.some(m => m.id === newMsg.id)) return prev;
+      return [...prev, newMsg];
+    });
 
     if (isProposal) {
       const newActivity: CollabActivity = {
         id: `collab-${messageId}`,
         day: day,
-        title: text,
-        proposedBy: 'Rajiv (You)',
+        title: text.trim(),
+        proposedBy: collabUserName || 'You',
         votes: 1,
         userVoted: 'up'
       };
@@ -1436,84 +1477,94 @@ export default function TripEvoApp() {
     }
 
     broadcastEvent('chat_message', newMsg);
-
-    // Trigger simulator replies
-    if (isSimulatingGroup) {
-      if (isProposal) {
-        setTimeout(() => {
-          const rId = `reply-${Date.now()}`;
-          const simReply: ChatMessage = {
-            id: rId,
-            sender: 'Zara',
-            avatarClass: 'av-orange',
-            text: `Wow Rajiv, proposing "${text}" for Day ${day} is incredibly luxury. Fully upvoted!`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            votes: 3,
-            userVoted: null
-          };
-          setChatMessages(prev => [...prev, simReply]);
-          broadcastEvent('chat_message', simReply);
-
-          // Simulated upvotes
-          setTimeout(() => {
-            setCollabActivities(prev =>
-              prev.map(act => {
-                if (act.id === `collab-${messageId}`) {
-                  broadcastEvent('activity_vote', { activityId: act.id, votes: 4 });
-                  return { ...act, votes: 4 };
-                }
-                return act;
-              })
-            );
-          }, 1000);
-
-        }, 2000);
-      } else {
-        setTimeout(() => {
-          const rId = `reply-${Date.now()}`;
-          const simReply: ChatMessage = {
-            id: rId,
-            sender: 'Aria',
-            avatarClass: 'av-purple',
-            text: `Excellent point Rajiv! Adding that to our shared planning agenda.`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            votes: 2,
-            userVoted: null
-          };
-          setChatMessages(prev => [...prev, simReply]);
-          broadcastEvent('chat_message', simReply);
-        }, 2200);
-      }
-    }
   };
 
-  // Upvote/Downvote dynamic chat messages
+  // 1-Click Sync: Add proposed activity from chat into the real live itinerary & map!
+  const handleAddCollabActivityToItinerary = (messageId: string, activityName: string, dayNum: number) => {
+    if (itinerary) {
+      const targetIdx = Math.max(0, Math.min(itinerary.days.length - 1, dayNum - 1));
+      const center = getDestinationCenter();
+
+      const updatedDays = itinerary.days.map((d, i) => {
+        if (i === targetIdx) {
+          if (d.activities.includes(activityName)) return d;
+          return { ...d, activities: [...d.activities, activityName] };
+        }
+        return d;
+      });
+
+      const newLoc = {
+        name: activityName,
+        day: targetIdx + 1,
+        lat: center.lat + (Math.random() - 0.5) * 0.025,
+        lng: center.lng + (Math.random() - 0.5) * 0.025
+      };
+
+      setItinerary({
+        ...itinerary,
+        days: updatedDays,
+        map_locations: [...(itinerary.map_locations || []), newLoc]
+      });
+
+      handleDaySelect(targetIdx);
+      setActiveActivityName(activityName);
+    }
+
+    // Mark message as added in chat across all clients
+    setChatMessages(prev =>
+      prev.map(m => m.id === messageId ? { ...m, addedToItinerary: true } : m)
+    );
+
+    broadcastEvent('chat_message_updated', { id: messageId, addedToItinerary: true });
+    triggerCustomToast(`✓ Added "${activityName}" to Day ${dayNum}! 📍`);
+  };
+
+  // Upvote/Downvote dynamic chat messages with separate upvote & downvote counts
   const handleChatMessageVote = (messageId: string, dir: 'up' | 'down') => {
+    const voterKey = currentUserIdRef.current || currentUserId || collabUserNameRef.current || collabUserName || 'host';
+    let broadcastPayload: any = null;
+
     setChatMessages(prev =>
       prev.map(msg => {
         if (msg.id !== messageId) return msg;
 
-        let nVotes: number;
-        let nVoted: 'up' | 'down' | null;
+        const currentVoters: Record<string, 'up' | 'down'> = { ...(msg.voters || {}) };
+        const currentVote = currentVoters[voterKey];
 
-        if (msg.userVoted === dir) {
+        if (currentVote === dir) {
           // Toggle off
-          nVotes = dir === 'up' ? msg.votes - 1 : msg.votes + 1;
-          nVoted = null;
+          delete currentVoters[voterKey];
         } else {
-          const diff = dir === 'up'
-            ? (msg.userVoted === 'down' ? 2 : 1)
-            : (msg.userVoted === 'up' ? -2 : -1);
-          nVotes = msg.votes + diff;
-          nVoted = dir;
+          // Flip or cast vote
+          currentVoters[voterKey] = dir;
         }
 
-        const updatedMsg = { ...msg, votes: nVotes, userVoted: nVoted };
-        // Broadcast the FULL updated message so other tabs can upsert it
-        broadcastEvent('vote_cast', updatedMsg);
+        const upCount = Object.values(currentVoters).filter(v => v === 'up').length;
+        const downCount = Object.values(currentVoters).filter(v => v === 'down').length;
+
+        const updatedMsg: ChatMessage = {
+          ...msg,
+          voters: currentVoters,
+          upvotes: upCount,
+          downvotes: downCount,
+          userVoted: currentVoters[voterKey] || null
+        };
+
+        // Prepare broadcast payload
+        broadcastPayload = {
+          id: messageId,
+          voters: currentVoters,
+          upvotes: upCount,
+          downvotes: downCount
+        };
+
         return updatedMsg;
       })
     );
+
+    if (broadcastPayload) {
+      broadcastEvent('vote_cast', broadcastPayload);
+    }
   };
 
   // Newsletter subscribe
@@ -1756,7 +1807,7 @@ export default function TripEvoApp() {
           </div>
         </section>
       ) : (
-        <HeroSection onSearch={(dest) => handlePlanTrip(dest || 'Bali, Indonesia')} />
+        <HeroSection onSearch={(dest, meta) => handlePlanTrip(dest, meta)} />
       )}
 
       {/* ─── DYNAMIC ITINERARY VIEW (MOUNTED ON GENERATION) ─── */}
@@ -2173,10 +2224,10 @@ export default function TripEvoApp() {
                   </p>
                   <button
                     onClick={() => {
-                      const formSection = document.getElementById('create-join-forms');
-                      if (formSection) {
-                        formSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                      }
+                      setIsSessionConnected(true);
+                      setTimeout(() => {
+                        document.getElementById('collab-section')?.scrollIntoView({ behavior: 'smooth' });
+                      }, 100);
                     }}
                     className="px-5 py-2.5 bg-[#E87C5A] hover:bg-[#d4693e] text-white rounded-xl text-xs font-bold transition-all shadow-md hover:scale-[1.02] active:scale-95 border-none cursor-pointer"
                   >
@@ -2442,100 +2493,84 @@ export default function TripEvoApp() {
 
       {/* ─── LIVE CO-PLANNING COLLABORATION HUB ─── */}
       {!isSessionConnected ? (
-        <>
-          {/* Banner */}
-          <CollabFeatureBanner 
-            onStartPlanning={() => {
-              document.getElementById('create-join-forms')?.scrollIntoView({ behavior: 'smooth' });
-            }}
-          />
-
-          {/* Create Room & Join Room Cards */}
-          <section id="create-join-forms" className="py-12 px-6" style={{ background: 'var(--bg-page)' }}>
-            <div className="flex flex-col md:flex-row gap-6 justify-center items-stretch max-w-2xl mx-auto w-full">
-              {/* Create Room */}
-              <div className="flex-1 p-6 rounded-2xl border flex flex-col items-center text-center gap-4" style={{ background: 'var(--bg-glass)', borderColor: 'var(--border)' }}>
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center" style={{ background: 'rgba(232,124,90,0.15)' }}>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E87C5A" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-                </div>
-                <div>
-                  <h3 className="font-semibold text-white text-base mb-1">Create a Room</h3>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Start a co-planning session. Share the room code with your travel crew.</p>
-                </div>
-                <button
-                  onClick={() => {
-                    const code = `TEVE-${Math.floor(1000 + Math.random() * 9000)}`;
-                    setGroupCode(code);
-                    setIsSessionConnected(true);
-                    setCollabConnectionStatus('connected_local');
-                    if (shareToken) {
-                      const shareUrl = `${window.location.origin}/share/${shareToken}?room=${code}`;
-                      navigator.clipboard.writeText(shareUrl);
-                      triggerCustomToast(`Room ${code} created! Link copied to clipboard.`);
-                    } else {
-                      triggerCustomToast(`Room ${code} created! Generate an itinerary to get a shareable link.`);
-                    }
-                  }}
-                  className="w-full py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:scale-[1.02] active:scale-95 border-none cursor-pointer"
-                  style={{ background: 'linear-gradient(135deg, #E87C5A 0%, #D4A853 100%)' }}
-                >
-                  Create Chat Room
-                </button>
-              </div>
-
-              {/* Join Room */}
-              <div className="flex-1 p-6 rounded-2xl border flex flex-col items-center text-center gap-4" style={{ background: 'var(--bg-glass)', borderColor: 'var(--border)' }}>
-                <div className="w-12 h-12 rounded-2xl flex items-center justify-center" style={{ background: 'rgba(100,100,255,0.15)' }}>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7B8CDE" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                </div>
-                <div>
-                  <h3 className="font-semibold text-white text-base mb-1">Join a Room</h3>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Enter a room code your friend shared to start co-planning together.</p>
-                </div>
-                <form onSubmit={handleJoinSession} className="w-full flex flex-col gap-2">
-                  <input
-                    type="text"
-                    placeholder="Enter room code (e.g. TEVE-1234)"
-                    value={inputGroupCode}
-                    onChange={(e) => setInputGroupCode(e.target.value.toUpperCase())}
-                    className="w-full px-4 py-2.5 rounded-xl text-sm outline-none"
-                    style={{ background: 'var(--bg-alt)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={isSyncingSession}
-                    className="w-full py-2.5 rounded-xl text-sm font-bold transition-all hover:scale-[1.02] active:scale-95 border-none cursor-pointer disabled:opacity-60"
-                    style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
-                  >
-                    {isSyncingSession ? 'Connecting...' : 'Join Room'}
-                  </button>
-                </form>
-              </div>
-            </div>
-          </section>
-        </>
+        <CollabFeatureBanner 
+          destination={destination}
+          defaultUserName={collabUserName}
+          onStartPlanning={(chosenName) => {
+            const code = generateTripRoomCode(destination || 'Expedition', itineraryId || shareToken);
+            if (chosenName) setCollabUserName(chosenName);
+            setGroupCode(code);
+            setIsSessionConnected(true);
+            setCollabConnectionStatus('connected_local');
+            if (chatMessages.length === 0) {
+              setChatMessages([{
+                id: `msg-welcome-${Date.now()}`,
+                sender: 'TripEvo Bot',
+                avatarClass: 'bg-gradient-to-tr from-[#E87C5A] to-[#D4A853]',
+                text: `Welcome ${chosenName}! Your live planning room ${code} is open. Use the day channels to propose activities and vote.`,
+                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                votes: 0,
+                userVoted: null
+              }]);
+            }
+            if (shareToken) {
+              const shareUrl = `${window.location.origin}/share/${shareToken}?room=${code}`;
+              navigator.clipboard.writeText(shareUrl);
+              triggerCustomToast(`Room ${code} created! Invite link copied to clipboard.`);
+            } else {
+              triggerCustomToast(`Room ${code} created! Invite your friends to plan together.`);
+            }
+          }}
+          onJoinRoom={(code, chosenName) => {
+            if (chosenName) setCollabUserName(chosenName);
+            setInputGroupCode(code);
+            setGroupCode(code);
+            setIsSessionConnected(true);
+            setCollabConnectionStatus('connected_local');
+            const joinMsg = {
+              id: `msg-join-${Date.now()}`,
+              sender: 'System',
+              text: `${chosenName || 'A new traveler'} joined room ${code}`,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              votes: 0,
+              userVoted: null
+            };
+            setChatMessages(prev => [...prev, joinMsg]);
+            broadcastEvent('chat_message', joinMsg);
+            triggerCustomToast(`Connected to room ${code}!`);
+          }}
+        />
       ) : (
-        /* Active Chat Room */
-        <section id="collab-section" className="relative py-20 px-6 overflow-hidden" style={{ background: 'var(--bg-alt)' }}>
+        /* Active Discord-Style Co-Planning Workspace */
+        <section id="collab-section" className="relative py-16 px-4 sm:px-6 overflow-hidden" style={{ background: 'var(--bg-alt)' }}>
           <div className="max-w-6xl mx-auto w-full">
             <CollabChat
               messages={chatMessages}
               onSendMessage={handleCollabSendMessage}
               onVote={handleChatMessageVote}
+              onAddToItinerary={handleAddCollabActivityToItinerary}
               roomCode={groupCode}
+              destination={destination}
+              days={itinerary?.days}
               activePlannersCount={activePlannersCount}
+              currentUserId={currentUserId}
+              currentUserName={collabUserName}
+              onChangeUserName={(name) => setCollabUserName(name)}
               shareUrl={shareToken ? `${window.location.origin}/share/${shareToken}?room=${groupCode}` : undefined}
               collabLinkCopied={collabLinkCopied}
-              onCopyLink={shareToken ? () => {
-                const shareUrl = `${window.location.origin}/share/${shareToken}?room=${groupCode}`;
+              onCopyLink={() => {
+                const code = groupCode || 'TEVE-ROOM';
+                const shareUrl = shareToken
+                  ? `${window.location.origin}/share/${shareToken}?room=${code}`
+                  : `${window.location.origin}/?room=${code}`;
                 navigator.clipboard.writeText(shareUrl);
                 setCollabLinkCopied(true);
-                setTimeout(() => setCollabLinkCopied(false), 2000);
-              } : undefined}
+                triggerCustomToast(`Invite link copied to clipboard!`);
+                setTimeout(() => setCollabLinkCopied(false), 2500);
+              }}
               onLeave={() => {
                 setIsSessionConnected(false);
                 setCollabConnectionStatus('idle');
-                setChatMessages([]);
               }}
             />
           </div>
@@ -2888,36 +2923,8 @@ export default function TripEvoApp() {
                       key={trip.id}
                       className="bg-[#1C1A2E]/50 border border-[var(--border)] rounded-2xl p-4 hover:border-[#E87C5A]/50 hover:bg-[#1C1A2E]/80 transition-all group cursor-pointer"
                       onClick={() => {
-                        setItinerary(data);
-                        setDestination(trip.destination);
-                        setItineraryId(trip.id);
-                        setShareToken(trip.share_token);
-                        const weatherObj = trip.weather_data || trip.preferences?.weather || null;
-                        setWeather(weatherObj);
-                        
-                        // Set activePreferences from saved trip
-                        if (trip.preferences) {
-                          setActivePreferences(trip.preferences);
-                        } else {
-                          setActivePreferences({
-                            vibe: trip.itinerary_data?.budgetLevel || 'Premium Luxury',
-                            vibeTags: trip.vibe_tags || [],
-                            vibePhotoIds: trip.vibe_photo_ids || [],
-                            weather: weatherObj
-                          });
-                        }
-                        
-                        // Reset rescheduling states
-                        setReschedulingDays({});
-                        setRescheduledDays({});
-                        
                         setShowSavedDrawer(false);
-                        setTimeout(() => {
-                          const viewSection = document.getElementById('itinerary-view');
-                          if (viewSection) {
-                            viewSection.scrollIntoView({ behavior: 'smooth' });
-                          }
-                        }, 200);
+                        router.push(`/itinerary-generate?tripId=${trip.id}`);
                       }}
                     >
                       <div className="flex justify-between items-start mb-2">

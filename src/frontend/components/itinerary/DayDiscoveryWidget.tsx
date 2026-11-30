@@ -176,15 +176,24 @@ export default function DayDiscoveryWidget({
               dayData.activities.slice(0, 2).map((act, idx) => {
                 const zomatoUrl = buildZomatoURL(destination);
                 const mapsUrl = buildGoogleMapsURL('cafes', act + ' ' + destination);
+                const isFood = idx === 0;
                 return (
                   <div key={idx} className="bg-[var(--card-bg)] border border-[var(--border)] rounded-xl p-3 flex flex-col gap-2">
-                    <div className="flex justify-between items-start">
-                      <span className="text-[9px] uppercase tracking-wider font-bold text-[#E84D1E]">Near Activity {idx + 1}</span>
-                      <span className="text-[10px] text-[var(--text-muted)]">{act.substring(0, 24)}...</span>
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-[9px] uppercase tracking-wider font-bold text-[#E84D1E] shrink-0">
+                        {isFood ? 'Discover Food' : 'Discover Cafes'}
+                      </span>
+                      <span className="text-[10px] text-[var(--text-muted)] truncate">
+                        Around {act}
+                      </span>
                     </div>
-                    <h4 className="text-xs font-bold text-[var(--text-primary)] leading-tight">Culinary & Coffee Gems</h4>
+                    <h4 className="text-xs font-bold text-[var(--text-primary)] leading-tight">
+                      {isFood ? 'Local Dining & Restaurants' : 'Cafes & Coffee Spots'}
+                    </h4>
                     <p className="text-[10px] text-[var(--text-muted)] leading-normal">
-                      Discover local dining spots and cozy cafes near this location.
+                      {isFood
+                        ? 'Explore top-rated local restaurants, street eats, and regional specialties.'
+                        : 'Find cozy cafes, bakeries, and artisan coffee spots for a relaxing break.'}
                     </p>
                     <div className="flex gap-2">
                       <button

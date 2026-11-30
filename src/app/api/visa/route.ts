@@ -16,21 +16,19 @@ export async function POST(req: Request) {
     const nat = nationality.toLowerCase().trim();
     const dest = destination.toLowerCase().trim();
 
-    // Catch domestic Indian travel requests
+    // Catch domestic Indian travel requests across all major states & circuits
     const isIndianNat = nat.includes('india') || nat === 'indian';
-    const isIndianDest = dest.includes('india') || 
-                         dest === 'goa' || 
-                         dest === 'mumbai' || 
-                         dest === 'delhi' || 
-                         dest === 'jaipur' || 
-                         dest === 'bengaluru' || 
-                         dest === 'bangalore' || 
-                         dest === 'manali' || 
-                         dest === 'assam' || 
-                         dest === 'guwahati' ||
-                         dest === 'rajasthan' ||
-                         dest === 'kerala' ||
-                         dest === 'ladakh';
+    const indianDestinations = [
+      'india', 'goa', 'mumbai', 'delhi', 'jaipur', 'bengaluru', 'bangalore',
+      'manali', 'shimla', 'himachal', 'assam', 'guwahati', 'rajasthan', 'kerala',
+      'ladakh', 'leh', 'rishikesh', 'uttarakhand', 'udaipur', 'jodhpur', 'varanasi',
+      'ayodhya', 'kasol', 'spiti', 'coorg', 'munnar', 'darjeeling', 'sikkim',
+      'gangtok', 'andaman', 'pondicherry', 'puducherry', 'kochi', 'alleppey',
+      'amritsar', 'agra', 'kolkata', 'chennai', 'hyderabad', 'pune', 'kashmir',
+      'srinagar', 'gulmarg', 'mussoorie', 'nainital', 'mahabaleshwar', 'lonavala',
+      'ooty', 'kodaikanal', 'hampi', 'gokarna', 'meghalaya', 'shillong', 'tawang'
+    ];
+    const isIndianDest = indianDestinations.some((place) => dest.includes(place));
 
     if (isIndianNat && isIndianDest) {
       console.log(`[TripEvo Visa] Domestic travel detected for: ${nationality} -> ${destination}`);

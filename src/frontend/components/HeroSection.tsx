@@ -1,9 +1,9 @@
 'use client';
 import React from 'react';
-import SearchBar from './search/SearchBar';
+import SearchBar, { SearchMetadata } from './search/SearchBar';
 
 interface HeroSectionProps {
-  onSearch?: (destination: string) => void;
+  onSearch?: (destination: string, meta?: SearchMetadata) => void;
 }
 
 export default function HeroSection({ onSearch }: HeroSectionProps) {

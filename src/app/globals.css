@@ -336,17 +336,19 @@ nav{position:fixed;top:0;left:0;right:0;z-index:300;display:flex;align-items:cen
 
 /* ─── WEATHER WIDGET ─── */
 .weather-widget{background:var(--bg-glass);border:1px solid var(--border);border-radius:18px;padding:18px;backdrop-filter:blur(16px)}
-.weather-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
-.weather-title{font-size:12px;font-weight:600;color:var(--text-primary)}
-.weather-dest{font-size:10px;color:var(--text-muted)}
-.weather-days{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-.weather-days::-webkit-scrollbar{display:none}
-.weather-day{flex-shrink:0;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:9px 12px;text-align:center;min-width:56px;transition:all .2s}
-.weather-day.rain{border-color:rgba(116,185,255,.3);background:rgba(116,185,255,.06)}
-.weather-day-label{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);margin-bottom:5px}
-.weather-icon{font-size:18px;margin-bottom:4px}
-.weather-temp{font-size:12px;font-weight:500;color:var(--text-primary)}
-.weather-precip{font-size:9px;color:var(--weather-rain);margin-top:2px}
+.weather-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px}
+.weather-title{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-primary)}
+.weather-dest{font-size:11px;color:var(--text-muted);text-align:right}
+.weather-days{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:8px}
+@media (max-width:640px){.weather-days{grid-template-columns:repeat(auto-fit,minmax(56px,1fr))}}
+.weather-day{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:5px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:12px 6px;text-align:center;transition:border-color .2s,background .2s,box-shadow .2s}
+.weather-day.rain{border-color:rgba(116,185,255,.35);background:rgba(116,185,255,.07)}
+.weather-day.active{border-color:#E87C5A;background:rgba(232,124,90,.12);box-shadow:0 0 0 1px rgba(232,124,90,.35)}
+.weather-day-label{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.weather-day.active .weather-day-label{color:#E87C5A}
+.weather-icon{font-size:18px;line-height:1.2}
+.weather-temp{font-size:12px;font-weight:600;color:var(--text-primary);white-space:nowrap}
+.weather-precip{font-size:9px;font-weight:500;color:var(--weather-rain);white-space:nowrap}
 .weather-note{margin-top:14px;font-size:13px;color:var(--text-secondary);background:rgba(232,124,90,0.08);border:1px solid var(--border);border-left:4px solid #E87C5A;border-radius:8px;padding:12px 16px;line-height:1.6;text-align:left;display:flex;align-items:flex-start;gap:10px}
 .weather-note strong{color:#E87C5A}
 
@@ -668,10 +670,16 @@ footer{padding:34px 52px;background:var(--footer-bg);border-top:1px solid var(--
 }
 
 .pin-popup-wrapper {
-  font-family: 'DM Sans', sans-serif;
-  padding: 4px 6px;
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  padding: 2px 4px;
   min-width: 160px;
-  max-width: 240px;
+  max-width: 260px;
+  color: #000000 !important;
+}
+
+.pin-popup-wrapper strong {
+  color: #000000 !important;
+  font-weight: 700 !important;
 }
 
 /* Leaflet control overlays design adjustments */
@@ -699,18 +707,24 @@ footer{padding:34px 52px;background:var(--footer-bg);border-top:1px solid var(--
 }
 
 .leaflet-popup-content-wrapper {
-  background: var(--card-bg) !important;
-  color: var(--text-primary) !important;
-  border: 1px solid var(--border) !important;
-  box-shadow: 0 10px 24px rgba(0,0,0,0.2) !important;
-  border-radius: 12px !important;
-  padding: 4px 8px;
-  backdrop-filter: blur(12px);
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 1px solid rgba(0, 0, 0, 0.12) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25) !important;
+  border-radius: 14px !important;
+  padding: 4px 6px !important;
+}
+
+.leaflet-popup-content {
+  margin: 8px 10px !important;
+  line-height: 1.4 !important;
+  color: #000000 !important;
 }
 
 .leaflet-popup-tip {
-  background: var(--card-bg) !important;
-  border: 1px solid var(--border) !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(0, 0, 0, 0.08) !important;
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15) !important;
 }
 
 /* ─── REAL-WORLD COLLABORATION & CHAT GRID ─── */

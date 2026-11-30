@@ -28,8 +28,10 @@ export async function POST(req: Request) {
     }
 
     if (!dateStart || daysUntilTrip <= 14) {
-      // Trip is imminent — fetch real weather forecast
-      const rawWeather = await fetchWeatherForecast(destination);
+      // Trip is imminent — fetch real weather forecast (using exact selected coords if provided)
+      const knownLat = typeof preferences?.lat === 'number' ? preferences.lat : undefined;
+      const knownLon = typeof preferences?.lon === 'number' ? preferences.lon : undefined;
+      const rawWeather = await fetchWeatherForecast(destination, knownLat, knownLon);
       if (rawWeather && dateStart && daysUntilTrip > 0) {
         // Offset the forecast array so forecast[0] = the actual travel start date
         const offsetForecast = rawWeather.forecast.slice(daysUntilTrip);
@@ -55,6 +57,24 @@ export async function POST(req: Request) {
 
     // Generate weather-aware and vibe-aligned itinerary
     const itinerary = await generateItineraryData(destination, { ...preferences, weather }, trends);
+
+    // Sanitize map_locations so out-of-bounds LLM coordinates never place pins in another region/country
+    if (weather?.latitude && weather?.longitude && Array.isArray(itinerary?.map_locations)) {
+      const anchorLat = weather.latitude;
+      const anchorLng = weather.longitude;
+      itinerary.map_locations = itinerary.map_locations.map((loc: any, idx: number) => {
+        const validLat = typeof loc.lat === 'number' && !Number.isNaN(loc.lat) && Math.abs(loc.lat - anchorLat) <= 0.8;
+        const validLng = typeof loc.lng === 'number' && !Number.isNaN(loc.lng) && Math.abs(loc.lng - anchorLng) <= 0.8;
+        if (validLat && validLng) return loc;
+        const angle = idx * 1.1;
+        const radius = 0.012 + (idx % 4) * 0.005;
+        return {
+          ...loc,
+          lat: Number((anchorLat + Math.sin(angle) * radius).toFixed(5)),
+          lng: Number((anchorLng + Math.cos(angle) * radius).toFixed(5)),
+        };
+      });
+    }
     
     const itineraryId = uuidv4();
     const shareToken = Math.random().toString(36).substring(2, 10);

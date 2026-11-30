@@ -1,38 +1,49 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Globe, FileText, ChevronRight, CheckCircle2 } from 'lucide-react';
 
 export default function VisaRequirementWidget({ destination }: { destination: string }) {
   const [nationality, setNationality] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [visaData, setVisaData] = useState<{ status: string; description: string; link: string } | null>(null);
 
-  // Extract country from destination string (e.g. "Bali, Indonesia" -> "Indonesia")
+  // Extract country/region from destination string (e.g. "Bali, Indonesia" -> "Indonesia")
   const destParts = destination.split(',');
   const destCountry = destParts.length > 1 ? destParts[destParts.length - 1].trim() : destination;
+
+  // Reset visa result when destination changes
+  useEffect(() => {
+    setVisaData(null);
+    setErrorMsg(null);
+  }, [destination]);
 
   const handleCheck = async () => {
     if (!nationality.trim()) return;
     setIsLoading(true);
+    setErrorMsg(null);
     try {
       const response = await fetch('/api/visa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nationality, destination: destCountry }),
+        body: JSON.stringify({ nationality, destination: destination || destCountry }),
       });
       if (response.ok) {
         const data = await response.json();
         setVisaData(data);
       } else {
-        console.error('Failed to fetch visa data');
+        setErrorMsg('Unable to check visa rules right now. Please try again.');
       }
     } catch (error) {
       console.error(error);
+      setErrorMsg('Network error while checking visa rules.');
     } finally {
       setIsLoading(false);
     }
   };
+
+  const isDomestic = visaData?.status?.toLowerCase().includes('domestic');
 
   return (
     <div className="bg-[var(--bg-alt)] border border-[var(--border)] rounded-2xl p-5 mb-6 shadow-sm overflow-hidden relative">
@@ -60,11 +71,14 @@ export default function VisaRequirementWidget({ destination }: { destination: st
             <button 
               onClick={handleCheck}
               disabled={!nationality.trim() || isLoading}
-              className="bg-[#E87C5A] text-white px-4 py-2 rounded-lg text-[13px] font-bold disabled:opacity-50 disabled:cursor-not-allowed hover:bg-[#d4693e] transition-colors min-w-[70px]"
+              className="bg-[#E87C5A] text-white px-4 py-2 rounded-lg text-[13px] font-bold disabled:opacity-50 disabled:cursor-not-allowed hover:bg-[#d4693e] transition-colors min-w-[70px] cursor-pointer"
             >
               {isLoading ? '...' : 'Check'}
             </button>
           </div>
+          {errorMsg && (
+            <p className="text-[11px] text-rose-400 mt-2 font-medium">{errorMsg}</p>
+          )}
         </div>
       ) : visaData ? (
         <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
@@ -88,23 +102,33 @@ export default function VisaRequirementWidget({ destination }: { destination: st
           </div>
 
           <div className="pt-4 border-t border-[var(--border)]">
-            <div className="text-[12px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-3">Required Documents</div>
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-[12px] font-bold text-[var(--text-muted)] uppercase tracking-wider">Required Documents</div>
+              <button
+                onClick={() => setVisaData(null)}
+                className="text-[11px] text-[#E87C5A] font-semibold bg-transparent border-none cursor-pointer hover:underline"
+              >
+                Change Nationality
+              </button>
+            </div>
             
             {/* Document Slabs Illustration */}
             <div className="flex flex-col gap-2 relative">
-              <div className="flex items-center gap-3 bg-[var(--bg-page)] border border-[var(--border)] rounded-lg p-3 z-20 shadow-sm transition-transform hover:-translate-y-1">
-                <FileText size={16} className="text-blue-500" />
-                <div className="flex-1">
-                  <div className="text-[13px] font-bold text-[var(--text-primary)]">Passport</div>
-                  <div className="text-[11px] text-[var(--text-muted)]">Valid for 6+ months</div>
+              {!isDomestic && (
+                <div className="flex items-center gap-3 bg-[var(--bg-page)] border border-[var(--border)] rounded-lg p-3 z-20 shadow-sm transition-transform hover:-translate-y-1">
+                  <FileText size={16} className="text-blue-500" />
+                  <div className="flex-1">
+                    <div className="text-[13px] font-bold text-[var(--text-primary)]">Passport</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">Valid for 6+ months</div>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="flex items-center gap-3 bg-[var(--bg-page)] border border-[var(--border)] rounded-lg p-3 z-10 shadow-sm transition-transform hover:-translate-y-1 -mt-1 scale-[0.98]">
+              <div className="flex items-center gap-3 bg-[var(--bg-page)] border border-[var(--border)] rounded-lg p-3 z-10 shadow-sm transition-transform hover:-translate-y-1">
                 <FileText size={16} className="text-emerald-500" />
                 <div className="flex-1">
-                  <div className="text-[13px] font-bold text-[var(--text-primary)]">Standard (Adhar / IAN)</div>
-                  <div className="text-[11px] text-[var(--text-muted)]">National ID Proof</div>
+                  <div className="text-[13px] font-bold text-[var(--text-primary)]">Government Photo ID</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">{isDomestic ? 'Aadhaar, PAN, or Voter ID' : 'National ID Proof'}</div>
                 </div>
               </div>
             </div>

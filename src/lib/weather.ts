@@ -48,25 +48,85 @@ function getDayName(dateStr: string): string {
   return date.toLocaleDateString('en-US', { weekday: 'short' });
 }
 
-export async function fetchWeatherForecast(destination: string): Promise<WeatherForecastResult | null> {
+async function geocodeDestination(destination: string): Promise<{ latitude: number; longitude: number; name: string; country: string } | null> {
+  const trimmed = destination.trim();
+  const parts = trimmed.split(',').map((p) => p.trim()).filter(Boolean);
+  const firstPart = parts[0] || trimmed;
+  const lastPart = parts.length > 1 ? parts[parts.length - 1] : '';
+  const strippedFirst = firstPart.replace(/^(north|south|east|west|central)\s+/i, '').trim();
+
+  // 1. Primary: OpenStreetMap Nominatim (accurate for villages, valleys, and regional names like "Jibhi", "North Goa, Goa")
   try {
-    // 1. Geocoding
-    const geocodeUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
-      destination
-    )}&count=1&language=en&format=json`;
-    
-    const geocodeRes = await fetch(geocodeUrl);
-    if (!geocodeRes.ok) {
-      throw new Error(`Geocoding request failed: ${geocodeRes.status}`);
+    const nomUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(trimmed)}&format=json&limit=1&accept-language=en`;
+    const nomRes = await fetch(nomUrl, {
+      headers: { 'User-Agent': 'TripEvo/1.0 (https://tripevo.ai)' },
+    });
+    if (nomRes.ok) {
+      const nomData = await nomRes.json();
+      if (Array.isArray(nomData) && nomData.length > 0) {
+        const hit = nomData[0];
+        const lat = parseFloat(hit.lat);
+        const lon = parseFloat(hit.lon);
+        if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+          const displayParts = String(hit.display_name || trimmed).split(',').map((s: string) => s.trim());
+          return {
+            latitude: lat,
+            longitude: lon,
+            name: hit.name || firstPart || displayParts[0],
+            country: displayParts[displayParts.length - 1] || '',
+          };
+        }
+      }
     }
-    
-    const geocodeData = await geocodeRes.json();
-    if (!geocodeData.results || geocodeData.results.length === 0) {
+  } catch (_) {}
+
+  // 2. Fallback: Open-Meteo geocoding (exact then stripped)
+  const fallbackCandidates = Array.from(
+    new Set([trimmed, strippedFirst, lastPart, firstPart].filter((c) => c.length > 1))
+  );
+  for (const query of fallbackCandidates) {
+    try {
+      const geocodeRes = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=en&format=json`
+      );
+      if (!geocodeRes.ok) continue;
+      const geocodeData = await geocodeRes.json();
+      if (geocodeData.results && geocodeData.results.length > 0) {
+        const { latitude, longitude, name, country } = geocodeData.results[0];
+        return { latitude, longitude, name, country: country || '' };
+      }
+    } catch (_) {}
+  }
+
+  return null;
+}
+
+export async function fetchWeatherForecast(
+  destination: string,
+  knownLat?: number,
+  knownLon?: number
+): Promise<WeatherForecastResult | null> {
+  try {
+    // 1. Use exact coordinates when selected from autocomplete, otherwise geocode globally via Nominatim
+    let geo: { latitude: number; longitude: number; name: string; country: string } | null = null;
+    if (typeof knownLat === 'number' && typeof knownLon === 'number' && !Number.isNaN(knownLat) && !Number.isNaN(knownLon)) {
+      const parts = destination.split(',').map((s) => s.trim()).filter(Boolean);
+      geo = {
+        latitude: knownLat,
+        longitude: knownLon,
+        name: parts[0] || destination,
+        country: parts.length > 1 ? parts[parts.length - 1] : '',
+      };
+    } else {
+      geo = await geocodeDestination(destination);
+    }
+
+    if (!geo) {
       console.warn(`No geocoding results found for destination: ${destination}`);
       return null;
     }
-    
-    const { latitude, longitude, name, country } = geocodeData.results[0];
+
+    const { latitude, longitude, name, country } = geo;
     
     // 2. Weather Forecast
     const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto`;

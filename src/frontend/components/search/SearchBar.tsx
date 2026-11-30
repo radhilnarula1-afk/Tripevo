@@ -6,8 +6,17 @@ import LocationPicker from './LocationPicker';
 import GuestSelector, { GuestCounts } from './GuestSelector';
 import AdvancedDateRangePicker, { DateRange } from './AdvancedDateRangePicker';
 
+export interface SearchMetadata {
+  destination: string;
+  start?: string;
+  end?: string;
+  travelers?: string;
+  lat?: number;
+  lon?: number;
+}
+
 interface SearchBarProps {
-  onSearch?: (destination: string) => void;
+  onSearch?: (destination: string, meta?: SearchMetadata) => void;
 }
 
 export default function SearchBar({ onSearch }: SearchBarProps) {
@@ -15,8 +24,11 @@ export default function SearchBar({ onSearch }: SearchBarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [destination, setDestination] = useState('');
+  const [selectedCoords, setSelectedCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [dateRange, setDateRange] = useState<DateRange>({ start: null, end: null });
   const [guests, setGuests] = useState<GuestCounts>({ adults: 0, children: 0, infants: 0, pets: 0 });
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const destInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -40,9 +52,39 @@ export default function SearchBar({ onSearch }: SearchBarProps) {
   };
 
   const handleSearch = () => {
-    console.log('Searching...', { destination, dateRange, guests });
+    const trimmedDest = destination.trim();
+    if (!trimmedDest) {
+      setValidationError('Please enter a destination.');
+      setActiveTab('location');
+      setTimeout(() => destInputRef.current?.focus(), 50);
+      return;
+    }
+    if (!dateRange.start || !dateRange.end) {
+      setValidationError('Please select your check-in and check-out dates.');
+      setActiveTab('dates');
+      return;
+    }
+    if (totalGuests <= 0) {
+      setValidationError('Please select the number of travelers.');
+      setActiveTab('guests');
+      return;
+    }
+
+    setValidationError(null);
+    const toLocalDateStr = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const startStr = toLocalDateStr(dateRange.start);
+    const endStr = toLocalDateStr(dateRange.end);
+    const travelersStr = `${totalGuests} Traveler${totalGuests > 1 ? 's' : ''}`;
     if (onSearch) {
-      onSearch(destination);
+      onSearch(trimmedDest, {
+        destination: trimmedDest,
+        start: startStr,
+        end: endStr,
+        travelers: travelersStr,
+        lat: selectedCoords?.lat,
+        lon: selectedCoords?.lon,
+      });
     }
     setActiveTab(null);
   };
@@ -59,12 +101,20 @@ export default function SearchBar({ onSearch }: SearchBarProps) {
         >
           <span className="text-[11px] font-bold tracking-wider uppercase text-[var(--text-primary)]">Where</span>
           <input
+            ref={destInputRef}
             id="main-destination-input"
             type="text"
             value={destination}
-            onChange={(e) => setDestination(e.target.value)}
+            onFocus={() => setActiveTab('location')}
+            onChange={(e) => {
+              setDestination(e.target.value);
+              setSelectedCoords(null);
+              if (activeTab !== 'location') setActiveTab('location');
+              if (validationError) setValidationError(null);
+            }}
             onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
             placeholder="Search destinations"
+            autoComplete="off"
             className="text-[14px] truncate mt-0.5 bg-transparent border-none outline-none focus:ring-0 p-0 text-[var(--text-primary)] placeholder-[var(--text-muted)] font-medium w-full"
           />
         </div>
@@ -112,7 +162,12 @@ export default function SearchBar({ onSearch }: SearchBarProps) {
       {activeTab === 'location' && (
         <LocationPicker 
           destination={destination} 
-          onSelect={(loc) => { setDestination(loc); setActiveTab('dates'); }} 
+          onSelect={(loc, coords) => {
+            setDestination(loc);
+            setSelectedCoords(coords || null);
+            setValidationError(null);
+            setActiveTab('dates');
+          }} 
         />
       )}
 
@@ -121,6 +176,7 @@ export default function SearchBar({ onSearch }: SearchBarProps) {
           dateRange={dateRange}
           onChange={(range) => {
             setDateRange(range);
+            if (validationError) setValidationError(null);
             if (range.start && range.end) setActiveTab('guests');
           }}
         />
@@ -129,8 +185,22 @@ export default function SearchBar({ onSearch }: SearchBarProps) {
       {activeTab === 'guests' && (
         <GuestSelector 
           guests={guests}
-          onChange={setGuests}
+          onChange={(g) => {
+            setGuests(g);
+            if (validationError) setValidationError(null);
+          }}
         />
+      )}
+
+      {validationError && (
+        <div
+          role="alert"
+          id="search-validation-error"
+          className="mt-3 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold shadow-lg backdrop-blur-md"
+        >
+          <span>⚠️</span>
+          <span>{validationError}</span>
+        </div>
       )}
     </div>
   );
