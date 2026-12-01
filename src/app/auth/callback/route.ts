@@ -4,11 +4,9 @@ import { cookies } from 'next/headers';
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
-  const forwardedHost = request.headers.get('x-forwarded-host');
-  const forwardedProto = request.headers.get('x-forwarded-proto') ?? 'https';
-  const redirectOrigin = forwardedHost
-    ? `${forwardedProto}://${forwardedHost}`
-    : origin;
+  const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
+  const proto = request.headers.get('x-forwarded-proto') || (host?.includes('localhost') ? 'http' : 'https');
+  const redirectOrigin = host ? `${proto}://${host}` : origin;
 
   const code = searchParams.get('code');
   const next = searchParams.get('next') ?? '/';
